@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Twiggy Genie</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- Auth -->
+  <section id="auth" class="auth hidden">
+    <div class="auth-card">
+      <h1><span class="logo">🧞</span> Twiggy Genie</h1>
+      <p class="muted">Order food by chatting. Same tools your AI assistant uses over MCP.</p>
+      <div class="tabs">
+        <button data-tab="login" class="tab active">Log in</button>
+        <button data-tab="signup" class="tab">Sign up</button>
+      </div>
+      <form id="login-form" class="form">
+        <input name="email" type="email" placeholder="Email" required autocomplete="email" />
+        <input name="password" type="password" placeholder="Password" required autocomplete="current-password" />
+        <button class="primary" type="submit">Log in</button>
+      </form>
+      <form id="signup-form" class="form hidden">
+        <input name="name" placeholder="Name" required />
+        <input name="email" type="email" placeholder="Email" required autocomplete="email" />
+        <input name="password" type="password" placeholder="Password (8+ chars)" minlength="8" required autocomplete="new-password" />
+        <div class="row">
+          <label>City<select name="city" class="city-select"></select></label>
+          <label>Diet<select name="diet" class="diet-select"></select></label>
+          <label>Budget ₹<input name="budget" type="number" min="50" value="500" /></label>
+        </div>
+        <input name="address" placeholder="Delivery address" />
+        <fieldset class="allergens"><legend>Allergens</legend></fieldset>
+        <button class="primary" type="submit">Create account</button>
+      </form>
+      <p id="auth-error" class="error"></p>
+    </div>
+  </section>
+
+  <!-- App -->
+  <section id="app" class="app hidden">
+    <header class="topbar">
+      <div class="brand"><span class="logo">🧞</span> Twiggy Genie</div>
+      <div id="profile-chip" class="chip"></div>
+      <div class="actions">
+        <button id="btn-new" title="New conversation">New chat</button>
+        <button id="btn-profile">Profile</button>
+        <button id="btn-mcp">Connect MCP</button>
+        <button id="btn-logout">Log out</button>
+      </div>
+    </header>
+    <main class="layout">
+      <section class="chat">
+        <div id="messages" class="messages"></div>
+        <div class="suggestions" id="suggestions"></div>
+        <form id="chat-form" class="composer">
+          <button type="button" id="btn-mic" title="Speak (en-IN / Hinglish)">🎤</button>
+          <input id="chat-input" autocomplete="off" placeholder="e.g. something spicy under ₹300 in 30 min, no peanuts" />
+          <button type="button" id="btn-voice" title="Read replies aloud">🔈</button>
+          <button class="primary" type="submit">Send</button>
+        </form>
+      </section>
+      <aside class="side">
+        <div class="panel">
+          <h3>🛒 Cart</h3>
+          <div id="cart"></div>
+        </div>
+        <div class="panel">
+          <h3>🛵 Orders</h3>
+          <div id="orders"></div>
+        </div>
+      </aside>
+    </main>
+  </section>
+
+  <!-- Profile modal -->
+  <dialog id="profile-dialog">
+    <form id="profile-form" class="form" method="dialog">
+      <h3>Your profile</h3>
+      <input name="name" placeholder="Name" />
+      <div class="row">
+        <label>City<select name="city" class="city-select"></select></label>
+        <label>Diet<select name="diet" class="diet-select"></select></label>
+        <label>Budget ₹<input name="budget" type="number" min="50" /></label>
+      </div>
+      <input name="address" placeholder="Delivery address" />
+      <fieldset class="allergens"><legend>Allergens</legend></fieldset>
+      <div class="row end">
+        <button value="cancel" formnovalidate>Close</button>
+        <button class="primary" id="profile-save" value="save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MCP modal -->
+  <dialog id="mcp-dialog">
+    <div class="form">
+      <h3>Use Twiggy from Claude, Cursor or MCP Inspector</h3>
+      <p class="muted">Endpoint: <code id="mcp-url"></code> (Streamable HTTP, bearer token per user).</p>
+      <button class="primary" id="mcp-generate">Generate my MCP token</button>
+      <label>Token<input id="mcp-token" readonly /></label>
+      <label>Cursor (<code>~/.cursor/mcp.json</code>)<textarea id="mcp-cursor" rows="8" readonly></textarea></label>
+      <label>Claude Desktop (<code>claude_desktop_config.json</code>, via mcp-remote)<textarea id="mcp-claude" rows="10" readonly></textarea></label>
+      <div class="row end"><button id="mcp-close">Close</button></div>
+    </div>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
