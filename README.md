@@ -8,6 +8,9 @@ Three pieces in one Python service:
 | **Twiggy MCP server** | Remote MCP over Streamable HTTP, bearer token per user, typed input + output schemas (official MCP Python SDK) | `/mcp` |
 | **Genie** | Twiggy's own web agent: streaming chat, visible tool-call trace, live cart, live order tracking, voice. Uses the **same MCP tools** through a real MCP client | `/` |
 
+Live app: https://twiggy-genie-rpen.onrender.com  
+MCP endpoint: `https://twiggy-genie-rpen.onrender.com/mcp`
+
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, guardrails and trade-offs.
 
 ---
@@ -45,7 +48,7 @@ Logged-in web users can also mint a long-lived token from **Connect MCP** in the
 
 ## Using the MCP server from a real client
 
-Endpoint: `http://127.0.0.1:8000/mcp` (or `https://<your-deploy>/mcp`), Streamable HTTP, stateless,
+Endpoint: `http://127.0.0.1:8000/mcp` (or `https://twiggy-genie-rpen.onrender.com/mcp`), Streamable HTTP, stateless,
 `Authorization: Bearer <token>`. Requests without a valid token get `401` + `WWW-Authenticate: Bearer`.
 
 **MCP Inspector**
@@ -67,7 +70,7 @@ npx @modelcontextprotocol/inspector
 
 ```json
 { "mcpServers": { "twiggy": { "command": "npx",
-  "args": ["-y", "mcp-remote", "https://<your-deploy>/mcp", "--header", "Authorization: Bearer tg_..."] } } }
+  "args": ["-y", "mcp-remote", "https://twiggy-genie-rpen.onrender.com/mcp", "--header", "Authorization: Bearer tg_..."] } } }
 ```
 
 **Python smoke test** (official MCP client, exercises every tool and the guardrails):
@@ -134,7 +137,7 @@ automated tests don't depend on the clock.
 python -m evals.run_evals              # all 40 intents, fresh local server + DB
 python -m evals.run_evals --limit 25   # first 25
 python -m evals.run_evals --ids 1 5 6  # specific intents
-python -m evals.run_evals --base-url https://<your-deploy>
+python -m evals.run_evals --base-url https://twiggy-genie-rpen.onrender.com
 ```
 
 Each intent gets a fresh user via `/api/eval/token`. A simulated user says "yes" to previews and to the
@@ -151,23 +154,18 @@ Results are written to `evals/results/latest.md` (+ a JSON with full transcripts
 
 ### Latest results
 
-Last complete run, 2026-12-26, `openai/gpt-oss-120b` on Groq, first 25 intents, command `python -m evals.run_evals --limit 25 --sleep 1`:
+The first complete run, 2026-12-26, `openai/gpt-oss-120b` on Groq, first 25 intents, scored **11 / 25 (44%)** with **0 constraint violations**.
 
-| metric | value |
+After the ordering fixes, the same 25 intents were rerun in batches because of Groq rate limits:
+
+| intents | result |
 |---|---|
-| intents | 25 |
-| task success | 11 / 25 (44%) |
-| constraint violations | 0 |
-| intents with a violation | 0 |
-| average tool calls | 1.76 |
-| average turns | 1.36 |
-| average latency | 48.73 s |
-| p95 latency | 118.64 s |
-| total tokens | 236,237 |
-| total cost | $0.0387 |
-| wall clock | 1328 s |
+| 1–13 | 13 / 13 passed, 0 violations |
+| 14–16 | passed in the terminal; that batch did not save a results file |
+| 17 | not saved |
+| 18–25 | 7 / 8 passed, 0 violations |
 
-A later run the same day, after the ordering fixes, passed intents 1–13 with 0 violations and then stopped on intent 14 because Groq’s daily cap of 200,000 tokens was reached. That partial table is in `evals/results/latest.md`. The full 25-intent score above is still the last completed run.
+Intent 20 failed: Mumbai has no dessert in the dataset. Genie first said so, then after “you choose” it ordered Pani Puri under ₹150. The order broke no diet, allergen, or budget rule, but it was not a dessert. The saved table for intents 18–25 is `evals/results/latest.md`.
 
 ## Tests
 
@@ -185,7 +183,8 @@ and Genie's code-level confirmation gate with a scripted LLM.
 1. Create a Neon Postgres database; copy its connection string.
 2. Push this repo to GitHub, then in Render: **New → Blueprint** and pick the repo (uses `render.yaml`).
 3. Set `DATABASE_URL` (Neon), `GROQ_API_KEY`, and `PUBLIC_BASE_URL` (the Render URL).
-4. The catalogue seeds itself on first boot. MCP endpoint: `https://<service>.onrender.com/mcp`.
+4. The catalogue seeds itself on first boot. Live app: https://twiggy-genie-rpen.onrender.com  
+   MCP endpoint: `https://twiggy-genie-rpen.onrender.com/mcp`.
 
 Run a single worker (the simulator and live-event bus are in-process).
 
