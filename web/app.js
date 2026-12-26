@@ -19,7 +19,11 @@ const state = {
   orders: new Map(),
   speak: false,
   busy: false,
+  lexicon: [],
+  listening: false,
+  speaking: false,
 };
+let stopMic = () => {};
 
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, attrs = {}, ...children) => {
@@ -98,7 +102,21 @@ async function showApp() {
   (await api("/api/orders")).forEach((o) => state.orders.set(o.order_id, o));
   renderOrders();
   listenEvents();
+  loadSuggestions();
+  api("/api/voice/lexicon").then((r) => { state.lexicon = r.words || []; }).catch(() => {});
   if (!$("#messages").children.length) greet();
+}
+
+async function loadSuggestions() {
+  const box = $("#suggestions");
+  box.innerHTML = "";
+  let chips = SUGGESTIONS;
+  try {
+    const data = await api("/api/suggestions");
+    if (data.chips?.length) chips = data.chips;
+    if (data.summary) box.append(el("span", { class: "muted" }, data.summary));
+  } catch { /* keep the default chips */ }
+  chips.forEach((s) => box.append(el("button", { onclick: () => send(s) }, s)));
 }
 
 function greet() {
@@ -161,6 +179,7 @@ function orderCard(o) {
 async function send(text) {
   text = text.trim();
   if (!text || state.busy) return;
+  stopMic(true);
   state.busy = true;
   document.querySelectorAll(".preview .buttons button").forEach((b) => (b.disabled = true));
   addMessage("user", text);
@@ -212,7 +231,7 @@ function renderCart(cart) {
   box.append(el("div", { class: "muted" }, cart.restaurant_name));
   cart.items.forEach((i) => box.append(el("div", { class: "cart-item" },
     el("span", { class: i.veg_type }, "●"),
-    el("span", { class: "name" }, i.name),
+    el("span", { class: "name" }, i.added_by ? `${i.name} · ${i.added_by}` : i.name),
     el("button", { onclick: () => setQty(i.dish_id, i.quantity - 1) }, "−"),
     el("span", {}, String(i.quantity)),
     el("button", { onclick: () => setQty(i.dish_id, i.quantity + 1) }, "+"),
@@ -258,6 +277,7 @@ async function listenEvents() {
   try {
     const res = await fetch("/api/events", { headers: { Authorization: `Bearer ${state.token}` }, signal: eventsAbort.signal });
     for await (const ev of readSSE(res)) {
+      if (ev.type === "cart") { renderCart(ev.cart); continue; }
       if (ev.type !== "order") continue;
       const prev = state.orders.get(ev.order.order_id);
       upsertOrder(ev.order);
@@ -274,25 +294,175 @@ async function listenEvents() {
 // ---------- Voice ----------
 function speak(text) {
   if (!("speechSynthesis" in window)) return;
-  const u = new SpeechSynthesisUtterance(text.replace(/[*`#🎉🛵⚠]/g, ""));
-  u.lang = "en-IN";
+  const clean = text.replace(/[*`#🎉🛵⚠🛡]/g, "").replace(/\s+/g, " ").trim();
+  if (!clean) return;
+  stopMic(true);
+  state.speaking = true;
+  const u = new SpeechSynthesisUtterance(clean);
+  const hindi = /[\u0900-\u097F]/.test(clean) || $("#voice-lang")?.value === "hi-IN";
+  u.lang = hindi ? "hi-IN" : "en-IN";
+  const voices = speechSynthesis.getVoices();
+  const match = voices.find((v) => v.lang === u.lang) || voices.find((v) => v.lang.startsWith(hindi ? "hi" : "en-IN"));
+  if (match) u.voice = match;
+  u.onend = () => { state.speaking = false; };
+  u.onerror = () => { state.speaking = false; };
   speechSynthesis.cancel();
   speechSynthesis.speak(u);
+}
+
+function editDistance(a, b) {
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+  }
+  return dp[a.length][b.length];
+}
+
+function repairSpeech(text) {
+  if (!text || !state.lexicon.length) return text;
+  const words = state.lexicon;
+  let out = text;
+  // Replace a spoken phrase with the closest known dish or city when it is clearly the same words.
+  for (const phrase of words) {
+    if (phrase.length < 4) continue;
+    const re = new RegExp(phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "ig");
+    if (re.test(out)) continue;
+  }
+  const tokens = out.split(/(\s+)/);
+  const repaired = tokens.map((tok) => {
+    const bare = tok.toLowerCase().replace(/[^a-z\u0900-\u097F]/g, "");
+    if (bare.length < 4) return tok;
+    let best = null;
+    let bestScore = 99;
+    for (const phrase of words) {
+      if (phrase.includes(" ")) continue;
+      const cand = phrase.toLowerCase();
+      if (Math.abs(cand.length - bare.length) > 2) continue;
+      const d = editDistance(bare, cand);
+      if (d < bestScore) { bestScore = d; best = phrase; }
+    }
+    const limit = bare.length <= 5 ? 1 : 2;
+    return best && bestScore > 0 && bestScore <= limit ? tok.replace(new RegExp(bare, "i"), best) : tok;
+  });
+  out = repaired.join("");
+  // Two-word dish names, e.g. "masala dose" -> "Masala Dosa".
+  for (const phrase of words) {
+    if (!phrase.includes(" ")) continue;
+    const parts = phrase.toLowerCase().split(/\s+/);
+    const spoken = out.toLowerCase().split(/\s+/);
+    for (let i = 0; i <= spoken.length - parts.length; i++) {
+      const window = spoken.slice(i, i + parts.length);
+      const dist = parts.reduce((n, p, k) => n + editDistance(window[k].replace(/[^a-z]/g, ""), p), 0);
+      if (dist > 0 && dist <= parts.length) {
+        const original = out.split(/\s+/);
+        original.splice(i, parts.length, phrase);
+        out = original.join(" ");
+      }
+    }
+  }
+  return out;
+}
+
+function setVoiceStatus(text) {
+  const node = $("#voice-status");
+  node.textContent = text || "";
+  node.classList.toggle("hidden", !text);
 }
 
 function setupVoice() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const mic = $("#btn-mic");
-  if (!SR) { mic.disabled = true; mic.title = "Speech recognition not supported in this browser"; }
-  else {
-    const rec = new SR();
-    rec.lang = "en-IN";
-    rec.interimResults = false;
-    rec.onresult = (e) => { const t = e.results[0][0].transcript; $("#chat-input").value = ""; send(t); };
-    rec.onend = () => mic.classList.remove("listening");
-    mic.onclick = () => { mic.classList.add("listening"); rec.start(); };
+  const lang = $("#voice-lang");
+  lang.value = localStorage.getItem("twiggy_voice_lang") || "en-IN";
+  lang.onchange = () => localStorage.setItem("twiggy_voice_lang", lang.value);
+  $("#btn-voice").onclick = (e) => {
+    state.speak = !state.speak;
+    e.currentTarget.classList.toggle("on", state.speak);
+    e.currentTarget.textContent = state.speak ? "🔊" : "🔈";
+  };
+  if (!SR) {
+    mic.disabled = true;
+    mic.title = "Speech recognition needs Chrome or Edge";
+    return;
   }
-  $("#btn-voice").onclick = (e) => { state.speak = !state.speak; e.currentTarget.classList.toggle("on", state.speak); };
+  let rec = null;
+  let finalText = "";
+  let discardOnEnd = false;
+
+  const stop = (discard = false) => {
+    if (discard) discardOnEnd = true;
+    state.listening = false;
+    mic.classList.remove("listening");
+    try { rec?.stop(); } catch { /* already stopped */ }
+  };
+  stopMic = (discard = false) => stop(discard);
+
+  mic.onclick = async () => {
+    if (state.listening) { stop(); return; }
+    if (state.speaking || state.busy) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+    } catch {
+      setVoiceStatus("Microphone permission is blocked. Allow the mic for this site, then try again.");
+      return;
+    }
+    rec = new SR();
+    rec.lang = lang.value;
+    rec.interimResults = true;
+    rec.continuous = true;
+    rec.maxAlternatives = 3;
+    finalText = "";
+    discardOnEnd = false;
+    state.listening = true;
+    state.speak = true;
+    $("#btn-voice").classList.add("on");
+    $("#btn-voice").textContent = "🔊";
+    mic.classList.add("listening");
+    setVoiceStatus("Listening… speak now. Click the mic again when you are done.");
+    rec.onresult = (e) => {
+      if (state.speaking || state.busy || discardOnEnd) return;
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const piece = e.results[i][0].transcript;
+        if (e.results[i].isFinal) finalText += piece + " ";
+        else interim += piece;
+      }
+      const heard = repairSpeech((finalText + interim).trim());
+      $("#chat-input").value = heard;
+      setVoiceStatus(heard ? `Heard: ${heard}` : "Listening…");
+    };
+    rec.onerror = (e) => {
+      if (e.error === "no-speech") setVoiceStatus("I didn't hear anything. Click the mic and speak again.");
+      else if (e.error === "not-allowed") setVoiceStatus("Microphone permission was denied.");
+      else setVoiceStatus(`Voice error: ${e.error}`);
+      stop();
+    };
+    rec.onend = () => {
+      const discard = discardOnEnd;
+      discardOnEnd = false;
+      const heard = repairSpeech(finalText.trim() || $("#chat-input").value.trim());
+      const wasListening = state.listening;
+      state.listening = false;
+      mic.classList.remove("listening");
+      if (discard || state.speaking || state.busy) {
+        if (discard) $("#chat-input").value = "";
+        setVoiceStatus("");
+        return;
+      }
+      if (heard) {
+        $("#chat-input").value = "";
+        setVoiceStatus("");
+        send(heard);
+      } else if (!wasListening) {
+        setVoiceStatus("");
+      }
+    };
+    rec.start();
+  };
 }
 
 // ---------- Profile & MCP dialogs ----------
@@ -354,10 +524,103 @@ function boot() {
   $("#btn-mcp").onclick = openMcp;
   $("#mcp-generate").onclick = generateMcpToken;
   $("#mcp-close").onclick = () => $("#mcp-dialog").close();
-  $("#btn-new").onclick = () => { state.conversationId = null; $("#messages").innerHTML = ""; greet(); };
-  SUGGESTIONS.forEach((s) => $("#suggestions").append(el("button", { onclick: () => send(s) }, s)));
+  $("#btn-new").onclick = () => { state.conversationId = null; $("#messages").innerHTML = ""; greet(); loadSuggestions(); };
+  $("#btn-group").onclick = startGroup;
+  $("#group-dialog-close").onclick = () => $("#group-dialog").close();
+  $("#group-copy").onclick = async () => { await navigator.clipboard.writeText($("#group-link").value); };
+  $("#group-close-link").onclick = async () => { await api("/api/groups/close", { method: "POST", body: "{}" }); $("#group-dialog").close(); };
   setupVoice();
-  if (state.token) showApp().catch(() => showAuth()); else showAuth();
+  const groupMatch = location.pathname.match(/^\/group\/([^/]+)/);
+  if (groupMatch) showGroupPage(groupMatch[1]);
+  else if (state.token) showApp().catch(() => showAuth());
+  else showAuth();
+}
+
+async function startGroup() {
+  try {
+    const g = await api("/api/groups", { method: "POST", body: "{}" });
+    $("#group-link").value = `${location.origin}${g.share_path}`;
+    $("#group-dialog").showModal();
+  } catch (e) { alert(e.message); }
+}
+
+async function groupApi(path, opts = {}) {
+  const token = sessionStorage.getItem("twiggy_group_token");
+  const res = await fetch(path, {
+    ...opts,
+    headers: { "Content-Type": "application/json", ...(token ? { "X-Group-Token": token } : {}), ...(opts.headers || {}) },
+  });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body?.error?.message || `HTTP ${res.status}`);
+  return body;
+}
+
+function renderGroup(view) {
+  $("#group-intro").textContent = `${view.host_name}'s order in ${view.city}. Diet: ${view.diet}` +
+    (view.allergens.length ? `, no ${view.allergens.join(", ")}` : "") +
+    `. Joined: ${view.members.join(", ") || "nobody yet"}.`;
+  const cart = $("#group-cart");
+  cart.innerHTML = "";
+  if (!view.cart.items.length) cart.append(el("p", { class: "muted" }, "Nothing added yet."));
+  view.cart.items.forEach((i) => cart.append(el("div", { class: "line" },
+    el("span", {}, `${i.quantity} × ${i.name}${i.added_by ? " · " + i.added_by : ""}`),
+    el("span", {}, rupees(i.line_total)))));
+  if (view.cart.items.length) cart.append(el("div", { class: "line total" }, el("span", {}, "Total"), el("span", {}, rupees(view.cart.total))));
+}
+
+async function showGroupPage(code) {
+  $("#auth").classList.add("hidden");
+  $("#app").classList.add("hidden");
+  $("#group").classList.remove("hidden");
+  try {
+    const info = await groupApi(`/api/groups/${code}`);
+    $("#group-intro").textContent = `Add dishes to ${info.host_name}'s order in ${info.city}.`;
+  } catch (e) {
+    $("#group-intro").textContent = e.message;
+    $("#group-join").classList.add("hidden");
+    return;
+  }
+  const saved = sessionStorage.getItem("twiggy_group_token");
+  if (saved) {
+    try {
+      const view = await groupApi(`/api/groups/${code}/me`);
+      $("#group-join").classList.add("hidden");
+      $("#group-shop").classList.remove("hidden");
+      renderGroup(view);
+    } catch { sessionStorage.removeItem("twiggy_group_token"); }
+  }
+  $("#group-join").onsubmit = async (e) => {
+    e.preventDefault();
+    $("#group-error").textContent = "";
+    try {
+      const view = await groupApi(`/api/groups/${code}/join`, { method: "POST", body: JSON.stringify({ name: e.target.name.value }) });
+      sessionStorage.setItem("twiggy_group_token", view.member_token);
+      $("#group-join").classList.add("hidden");
+      $("#group-shop").classList.remove("hidden");
+      renderGroup(view);
+    } catch (err) { $("#group-error").textContent = err.message; }
+  };
+  $("#group-search").onsubmit = async (e) => {
+    e.preventDefault();
+    $("#group-error").textContent = "";
+    const box = $("#group-results");
+    box.innerHTML = "";
+    try {
+      const res = await groupApi(`/api/groups/${code}/search?q=${encodeURIComponent($("#group-q").value)}`);
+      const dishes = res.restaurants.flatMap((r) => r.matching_dishes.map((d) => ({ ...d, restaurant: r.name })));
+      if (!dishes.length) box.append(el("p", { class: "muted" }, res.note || "No safe dishes matched."));
+      dishes.slice(0, 8).forEach((d) => box.append(el("div", { class: "dish-hit" },
+        el("span", {}, `${d.name} · ${d.restaurant} · ${rupees(d.price)}`),
+        el("button", { onclick: () => addGroupDish(code, d.id) }, "Add"))));
+    } catch (err) { $("#group-error").textContent = err.message; }
+  };
+}
+
+async function addGroupDish(code, dishId) {
+  $("#group-error").textContent = "";
+  try {
+    renderGroup(await groupApi(`/api/groups/${code}/items`, { method: "POST", body: JSON.stringify({ dish_id: dishId, quantity: 1 }) }));
+  } catch (e) { $("#group-error").textContent = e.message; }
 }
 
 boot();

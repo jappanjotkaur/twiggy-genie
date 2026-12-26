@@ -44,6 +44,13 @@ def session_scope() -> Iterator[Session]:
 
 
 def init_db() -> None:
+    from sqlalchemy import inspect, text
+
     from app import models  # noqa: F401  (registers tables)
 
     Base.metadata.create_all(engine)
+    # create_all does not add columns to tables that already exist.
+    cols = {c["name"] for c in inspect(engine).get_columns("cart_items")}
+    if "added_by" not in cols:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE cart_items ADD COLUMN added_by VARCHAR(120)"))

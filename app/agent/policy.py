@@ -113,7 +113,8 @@ _FOOD_SIGNAL = re.compile(
     r"\b(biryani|dosa|idli|vada|paneer|chicken|mutton|fish|prawn|crab|egg|rice|noodles?|manchurian|chinese|"
     r"south indian|north indian|street food|chaat|pav|bhaji|puri|thali|dessert|sweet|gulab|rasmalai|brownie|"
     r"custard|salad|healthy|khichdi|upma|paratha|roll|dal|curry|seafood|spicy|veg|jain|lunch|dinner|breakfast|"
-    r"snack|meal|food|order|usual|hungry|bhook|khana|anything|surprise|cheap|budget|under|\d{2,4})\b",
+    r"snack|meal|food|order|usual|hungry|bhook|bhookh|khana|khaana|chahiye|chahie|meetha|teekha|tikha|"
+    r"nashta|nashta|kuch|anything|surprise|cheap|budget|under|\d{2,4})\b",
     re.IGNORECASE,
 )
 _REFERENCE = re.compile(r"\b(it|that|this|them|those|same|again|two|2|three|3|another|more|less|swap|remove)\b",

@@ -151,7 +151,23 @@ Results are written to `evals/results/latest.md` (+ a JSON with full transcripts
 
 ### Latest results
 
-_Pending: run with a Groq key; numbers will be pasted here verbatim from `evals/results/latest.md`._
+Last complete run, 2026-12-26, `openai/gpt-oss-120b` on Groq, first 25 intents, command `python -m evals.run_evals --limit 25 --sleep 1`:
+
+| metric | value |
+|---|---|
+| intents | 25 |
+| task success | 11 / 25 (44%) |
+| constraint violations | 0 |
+| intents with a violation | 0 |
+| average tool calls | 1.76 |
+| average turns | 1.36 |
+| average latency | 48.73 s |
+| p95 latency | 118.64 s |
+| total tokens | 236,237 |
+| total cost | $0.0387 |
+| wall clock | 1328 s |
+
+A later run the same day, after the ordering fixes, passed intents 1–13 with 0 violations and then stopped on intent 14 because Groq’s daily cap of 200,000 tokens was reached. That partial table is in `evals/results/latest.md`. The full 25-intent score above is still the last completed run.
 
 ## Tests
 

@@ -112,9 +112,32 @@ class CartItem(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("carts.user_id", ondelete="CASCADE"))
     dish_id: Mapped[str] = mapped_column(ForeignKey("dishes.id"))
     quantity: Mapped[int] = mapped_column(Integer)
+    added_by: Mapped[str | None] = mapped_column(String(120))
 
     cart: Mapped[Cart] = relationship(back_populates="items")
     dish: Mapped[Dish] = relationship()
+
+
+class GroupOrder(Base):
+    """A share link. Friends add dishes to the host's cart; only the host can place the order."""
+
+    __tablename__ = "group_orders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(16), unique=True, index=True)
+    host_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    open: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class GroupMember(Base):
+    __tablename__ = "group_members"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("group_orders.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class OrderPreview(Base):

@@ -83,6 +83,7 @@ class CartLine(BaseModel):
     veg_type: str
     spice_level: int
     allergens: list[str]
+    added_by: str | None = None
 
 
 class CartOut(BaseModel):

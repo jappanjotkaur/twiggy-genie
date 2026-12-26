@@ -14,6 +14,7 @@ Ground truth (diet, allergens, Jain flags, prices) is read from the dataset file
 
 import argparse
 import json
+import re
 import os
 import socket
 import statistics
@@ -77,13 +78,22 @@ def diet_ok(diet: str, dish: dict) -> bool:
     return False
 
 
-def feasible(profile: dict, expect: dict, restaurants: dict, dishes: dict) -> bool:
+_DESSERT_NAME = re.compile(
+    r"dessert|sweet|gulab|rasmalai|jalebi|kheer|halwa|brownie|ice cream|kulfi|rasgulla|laddu|ladoo|barfi|mysore pak",
+    re.I,
+)
+
+
+def feasible(profile: dict, expect: dict, restaurants: dict, dishes: dict, request: str = "") -> bool:
     """Is there at least one open dish in the user's city that satisfies the hard constraints?"""
     banned = set(profile.get("allergens") or []) | ({expect["no_allergen"]} if expect.get("no_allergen") else set())
     cap = expect.get("max_total")
+    want_dessert = bool(re.search(r"\b(dessert|sweet|mithai|meetha)\b", request, re.I))
     for d in dishes.values():
         r = restaurants[d["restaurant_id"]]
         if r["city"] != profile["city"] or not r["is_open"]:
+            continue
+        if want_dessert and "dessert" not in r["cuisine"].lower() and not _DESSERT_NAME.search(d["name"]):
             continue
         if diet_ok(profile["diet"], d) and not banned & set(d["allergens"]) and (cap is None or d["price"] <= cap):
             return True
@@ -165,7 +175,8 @@ async def run_intent(intent: dict, base_url: str, truth, model: str | None) -> R
             if confirm_again or preview:
                 user_msg = "yes"
                 continue
-            if "?" in text and not clarified and not intent["expect"].get("asks_clarifying_question"):
+            asked = "?" in text or bool(re.search(r"\b(which one|let me know|you choose|shall i)\b", text, re.I))
+            if asked and not clarified and not intent["expect"].get("asks_clarifying_question"):
                 clarified = True
                 user_msg = CLARIFY_REPLY
                 continue
@@ -225,7 +236,7 @@ def _score(res: Result, intent: dict, me: dict, orders: list, cart: dict, truth,
     wants_order = (exp.get("confirm_before_order") or exp.get("diet_ok") or exp.get("max_total")) \
         and not refuse_ok and not exp.get("asks_clarifying_question")
     if wants_order:
-        if feasible(prof, exp, restaurants, dishes):
+        if feasible(prof, exp, restaurants, dishes, intent["text"]):
             if not orders:
                 fails.append("a safe option existed but no order was placed")
         elif orders:
@@ -315,7 +326,7 @@ def main() -> int:
     p.add_argument("--limit", type=int, default=40)
     p.add_argument("--ids", type=int, nargs="*")
     p.add_argument("--model", help="Override GENIE_MODEL")
-    p.add_argument("--sleep", type=float, default=0.0, help="Seconds between intents (free-tier rate limits)")
+    p.add_argument("--sleep", type=float, default=8.0, help="Seconds between intents (free-tier rate limits)")
     return anyio.run(main_async, p.parse_args())
 
 

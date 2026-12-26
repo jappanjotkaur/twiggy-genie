@@ -80,3 +80,8 @@ app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 @app.get("/", include_in_schema=False)
 def index() -> FileResponse:
     return FileResponse(WEB_DIR / "index.html")
+
+
+@app.get("/group/{code}", include_in_schema=False)
+def group_page(code: str) -> FileResponse:
+    return FileResponse(WEB_DIR / "index.html")

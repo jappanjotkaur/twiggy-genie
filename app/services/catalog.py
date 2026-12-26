@@ -28,10 +28,28 @@ _STOPWORDS = {
 }
 _QUERY_SYNONYMS = {
     "dessert": "desserts", "sweet": "desserts", "sweets": "desserts", "mithai": "desserts", "meetha": "desserts",
+    "nashta": "breakfast", "khaana": "food", "khana": "food",
     "noodle": "noodles", "chineese": "chinese", "indo": "chinese",
     "dosai": "dosa", "biriyani": "biryani", "briyani": "biryani",
     "fish": "fish", "seafood": "seafood", "salad": "salad", "healthy": "healthy",
 }
+
+
+_CUISINES = ("south indian", "north indian", "chinese", "biryani", "street food", "healthy", "seafood", "desserts")
+_CUISINE_ALIASES = {
+    "dessert": "desserts", "sweet": "desserts", "sweets": "desserts", "mithai": "desserts",
+    "south": "south indian", "north": "north indian", "chineese": "chinese",
+}
+
+
+def _cuisine_matches(requested: str, actual: str) -> bool:
+    """Match a cuisine filter. Unknown labels such as 'Indian' do not hide every restaurant."""
+    want = _CUISINE_ALIASES.get(requested.strip().lower(), requested.strip().lower())
+    if want in ("indian", "india", "food"):
+        return True
+    if want not in _CUISINES and not any(want in c or c in want for c in _CUISINES):
+        return True
+    return want in actual.lower() or actual.lower() in want
 
 
 def user_constraints(user: User, extra_diet: str | None = None, extra_allergens: list[str] | None = None) -> Constraints:
@@ -171,7 +189,7 @@ def search_restaurants(
     exclusions: list[SafetyExclusion] = []
     excluded_count = 0
     for r in restaurants:
-        if cuisine and cuisine.lower() not in r.cuisine.lower():
+        if cuisine and not _cuisine_matches(cuisine, r.cuisine):
             continue
         if min_rating is not None and r.rating < min_rating:
             continue

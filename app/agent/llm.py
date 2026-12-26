@@ -1,7 +1,9 @@
 """Thin streaming wrapper over any OpenAI-compatible chat API (Groq by default)."""
 
+import asyncio
 import json
 import logging
+import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -11,6 +13,19 @@ from openai import AsyncOpenAI
 from app import config
 
 log = logging.getLogger("twiggy.llm")
+
+
+def _retry_wait(error: Exception, attempt: int) -> float | None:
+    text = str(error)
+    if "429" in text or "rate limit" in text.lower() or "RateLimit" in type(error).__name__:
+        found = re.search(r"try again in (?:(\d+)m)?\s*([0-9.]+)\s*s", text, re.IGNORECASE)
+        if found:
+            minutes = float(found.group(1) or 0)
+            return minutes * 60 + float(found.group(2)) + 1
+        return min(20 * (attempt + 1), 90)
+    if attempt == 0:
+        return 1
+    return None
 
 
 @dataclass
@@ -52,7 +67,7 @@ class LLM:
         key = api_key or config.LLM_API_KEY
         if not key:
             raise RuntimeError("No LLM API key: set GROQ_API_KEY (or LLM_API_KEY) in .env")
-        self.client = AsyncOpenAI(api_key=key, base_url=base_url or config.LLM_BASE_URL, max_retries=3)
+        self.client = AsyncOpenAI(api_key=key, base_url=base_url or config.LLM_BASE_URL, max_retries=0)
 
     def _extra(self) -> dict[str, Any]:
         if "gpt-oss" in self.model:
@@ -61,15 +76,24 @@ class LLM:
 
     async def stream(self, messages: list[dict], tools: list[dict]) -> AsyncIterator[tuple[str, Any]]:
         """Yields ("text", delta) while streaming, then ("done", Completion)."""
-        try:
-            async for ev in self._stream_once(messages, tools):
-                yield ev
-        except Exception as e:  # tool-call JSON glitches surface as 400s on some providers; retry once, unstreamed
-            log.warning("streaming completion failed (%s); retrying without streaming", e)
-            completion = await self._complete_once(messages, tools)
-            if completion.content:
-                yield "text", completion.content
-            yield "done", completion
+        last_error: Exception | None = None
+        for attempt in range(6):
+            try:
+                async for ev in self._stream_once(messages, tools):
+                    yield ev
+                return
+            except Exception as e:
+                last_error = e
+                wait = _retry_wait(e, attempt)
+                if wait is None:
+                    break
+                log.warning("LLM call failed (%s); retrying in %.0fs", e, wait)
+                await asyncio.sleep(wait)
+        log.warning("streaming completion failed (%s); retrying without streaming", last_error)
+        completion = await self._complete_with_retry(messages, tools)
+        if completion.content:
+            yield "text", completion.content
+        yield "done", completion
 
     async def _stream_once(self, messages: list[dict], tools: list[dict]) -> AsyncIterator[tuple[str, Any]]:
         stream = await self.client.chat.completions.create(
@@ -101,6 +125,20 @@ class LLM:
         for i, tc in enumerate(out.tool_calls):
             tc["id"] = tc["id"] or f"call_{i}"
         yield "done", out
+
+    async def _complete_with_retry(self, messages: list[dict], tools: list[dict]) -> Completion:
+        last_error: Exception | None = None
+        for attempt in range(6):
+            try:
+                return await self._complete_once(messages, tools)
+            except Exception as e:
+                last_error = e
+                wait = _retry_wait(e, attempt)
+                if wait is None:
+                    raise
+                log.warning("LLM call failed (%s); retrying in %.0fs", e, wait)
+                await asyncio.sleep(wait)
+        raise last_error or RuntimeError("LLM call failed")
 
     async def _complete_once(self, messages: list[dict], tools: list[dict]) -> Completion:
         resp = await self.client.chat.completions.create(

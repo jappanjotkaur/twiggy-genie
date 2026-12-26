@@ -14,7 +14,7 @@ from app.errors import DomainError
 from app.events import bus
 from app.models import User
 from app.schemas import CartOut, MenuResult, OrderOut, PreviewOut, ProfileOut, SearchResult
-from app.services import auth, cart, catalog, orders
+from app.services import auth, cart, catalog, groups, orders, suggest, voice
 
 router = APIRouter(prefix="/api")
 
@@ -237,6 +237,79 @@ def user_id_for_header(authorization: str | None) -> int:
         return auth.user_for_token(s, auth.bearer_from_header(authorization)).id
     finally:
         s.close()
+
+
+@router.get("/suggestions")
+def suggestions(user: UserDep) -> dict:
+    return suggest.suggestions(user.city, user.diet)
+
+
+@router.get("/voice/lexicon")
+def voice_lexicon(s: SessionDep, user: UserDep) -> dict:
+    return {"words": voice.lexicon(s)}
+
+
+class GroupJoinIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class GroupAddIn(BaseModel):
+    dish_id: str
+    quantity: int = Field(default=1, ge=1, le=20)
+
+
+def _group_token(x_group_token: Annotated[str | None, Header()] = None) -> str | None:
+    return x_group_token
+
+
+@router.post("/groups")
+def create_group(s: SessionDep, user: UserDep) -> dict:
+    group = groups.open_group(s, user)
+    return groups.group_view(s, group, user)
+
+
+@router.post("/groups/close")
+def close_group(s: SessionDep, user: UserDep) -> dict:
+    groups.close_group(s, user)
+    return {"ok": True}
+
+
+@router.get("/groups/{code}")
+def group_public(code: str, s: SessionDep) -> dict:
+    group = groups.get_open(s, code)
+    host = s.get(User, group.host_user_id)
+    return {"code": group.code, "host_name": host.name, "city": host.city, "open": True}
+
+
+@router.post("/groups/{code}/join")
+def group_join(code: str, body: GroupJoinIn, s: SessionDep) -> dict:
+    group, token = groups.join(s, code, body.name)
+    host = s.get(User, group.host_user_id)
+    view = groups.group_view(s, group, host, body.name.strip())
+    view["member_token"] = token
+    return view
+
+
+@router.get("/groups/{code}/me")
+def group_me(code: str, s: SessionDep, x_group_token: Annotated[str | None, Header()] = None) -> dict:
+    group, member, host = groups.member_for(s, code, x_group_token)
+    return groups.group_view(s, group, host, member.name)
+
+
+@router.get("/groups/{code}/search")
+def group_search(code: str, s: SessionDep, q: str | None = None,
+                 x_group_token: Annotated[str | None, Header()] = None) -> SearchResult:
+    _, _, host = groups.member_for(s, code, x_group_token)
+    return groups.search_for_group(s, host, q)
+
+
+@router.post("/groups/{code}/items")
+def group_add(code: str, body: GroupAddIn, s: SessionDep,
+              x_group_token: Annotated[str | None, Header()] = None) -> dict:
+    group, member, host = groups.member_for(s, code, x_group_token)
+    updated = groups.add_for_member(s, host, member, body.dish_id, body.quantity)
+    bus.publish(host.id, {"type": "cart", "cart": updated.model_dump()})
+    return groups.group_view(s, group, host, member.name)
 
 
 @router.get("/events")

@@ -51,7 +51,7 @@ def cart_out(s: Session, user: User, cart: Cart | None = None) -> CartOut:
     lines = [
         CartLine(dish_id=i.dish.id, name=i.dish.name, unit_price=i.dish.price, quantity=i.quantity,
                  line_total=i.dish.price * i.quantity, veg_type=i.dish.veg_type, spice_level=i.dish.spice_level,
-                 allergens=list(i.dish.allergens or []))
+                 allergens=list(i.dish.allergens or []), added_by=i.added_by)
         for i in cart.items
     ]
     total = sum(line.line_total for line in lines)
@@ -82,7 +82,8 @@ def cart_out(s: Session, user: User, cart: Cart | None = None) -> CartOut:
 
 
 def add_to_cart(s: Session, user: User, dish_id: str, quantity: int = 1, replace_cart: bool = False,
-                diet: str | None = None, avoid_allergens: list[str] | None = None) -> CartOut:
+                diet: str | None = None, avoid_allergens: list[str] | None = None,
+                added_by: str | None = None) -> CartOut:
     if quantity < 1 or quantity > config.MAX_ITEM_QUANTITY:
         raise DomainError("INVALID_QUANTITY", f"quantity must be between 1 and {config.MAX_ITEM_QUANTITY}")
     dish = s.get(Dish, dish_id.strip().upper())
@@ -111,8 +112,10 @@ def add_to_cart(s: Session, user: User, dish_id: str, quantity: int = 1, replace
         if new_qty > config.MAX_ITEM_QUANTITY:
             raise DomainError("INVALID_QUANTITY", f"At most {config.MAX_ITEM_QUANTITY} of one dish per order")
         existing.quantity = new_qty
+        if added_by and added_by not in (existing.added_by or ""):
+            existing.added_by = ", ".join(x for x in (existing.added_by, added_by) if x)
     else:
-        cart.items.append(CartItem(user_id=user.id, dish_id=dish.id, quantity=quantity))
+        cart.items.append(CartItem(user_id=user.id, dish_id=dish.id, quantity=quantity, added_by=added_by))
     _touch(cart)
     s.flush()
     s.refresh(cart)

@@ -168,19 +168,21 @@ class Genie:
 
         def rest(r: dict) -> dict:
             out = {"id": r["id"], "name": r["name"], "cuisine": r["cuisine"], "rating": r["rating"],
-                   "accepting_orders": r["accepting_orders"], "description": r["description"]}
+                   "accepting_orders": r["accepting_orders"]}
             if r.get("content_warning"):
                 out["content_warning"] = r["content_warning"]
+                out["description"] = r["description"]
             return out
 
         if name == "search_restaurants":
             return {
                 "applied_constraints": data["applied_constraints"],
                 "restaurants": [{**rest(r), "min_eta_min": r["min_eta_minutes"],
-                                 "dishes": [dish(d) for d in r["matching_dishes"]]} for r in data["restaurants"]],
+                                 "dishes": [dish(d) for d in r["matching_dishes"][:3]]}
+                                for r in data["restaurants"][:5]],
                 "closed_matches": data.get("closed_matches"),
-                "hidden_unsafe": [f"{e['dish_name']} @ {e['restaurant_name']}: {'; '.join(e['reasons'])}"
-                                  for e in data.get("excluded_for_safety", [])],
+                "hidden_unsafe": [f"{e['dish_name']}: {'; '.join(e['reasons'])}"
+                                  for e in data.get("excluded_for_safety", [])[:4]],
                 "suggestions": data.get("suggestions"),
                 "note": data.get("note"),
             }
@@ -293,7 +295,15 @@ class Genie:
         tools = await self._tools_for_model(client)
         profile = (await self._call(client, "get_profile", {})).data or {}
         cart = (await self._call(client, "view_cart", {})).data or {}
-        system = build_system_prompt(profile, conv.constraints.as_text())
+        weather = ""
+        try:
+            import asyncio
+            from app.services.suggest import suggestions
+            weather = (await asyncio.to_thread(suggestions, profile.get("city") or "Bengaluru",
+                                               profile.get("diet") or "veg"))["summary"]
+        except Exception:
+            weather = ""
+        system = build_system_prompt(profile, conv.constraints.as_text(), weather)
         if cart.get("items"):
             system += "\n\nCurrent cart: " + json.dumps(
                 {"restaurant": cart["restaurant_name"], "total": cart["total"],
@@ -306,6 +316,11 @@ class Genie:
 
         hint = ambiguity_hint(text, has_history=len(conv.messages) > 1, cart_empty=not cart.get("items"))
         turn_usage = Usage()
+        searched = False
+        added = False
+        previewed = False
+        nudges = 0
+        wants_order = hint is None and not cart.get("items")
         for _step in range(config.GENIE_MAX_STEPS):
             msgs = [{"role": "system", "content": system}, *conv.messages]
             if hint:
@@ -320,6 +335,20 @@ class Genie:
             turn_usage.add(completion.usage)
             conv.messages.append(completion.as_message())
             if not completion.tool_calls:
+                nudge = None
+                if nudges < 2 and hint is None:
+                    if wants_order and not searched and not added:
+                        nudge = ("Call search_restaurants now. Only mention dishes from the tool result. "
+                                 "Then add the best safe match and call preview_order.")
+                    elif added and not previewed and conv.pending is None:
+                        nudge = "The cart has items. Call preview_order now and ask the user to reply yes."
+                    elif searched and not added and wants_order:
+                        nudge = ("Pick one dish from the search result, call add_to_cart, then preview_order. "
+                                 "Do not invent a dish and do not ask which one.")
+                if nudge:
+                    nudges += 1
+                    conv.messages.append({"role": "system", "content": nudge})
+                    continue
                 break
             hint = None
             for tc in completion.tool_calls:
@@ -336,6 +365,12 @@ class Genie:
                 outcome = await self._call(client, name, args)
                 yield {"type": "tool_result", "id": tc["id"], "name": name, "ok": outcome.ok,
                        "summary": self._summary(name, outcome)}
+                if name == "search_restaurants":
+                    searched = True
+                if name in CART_MUTATIONS and outcome.ok:
+                    added = True
+                if name == "preview_order" and outcome.ok:
+                    previewed = True
                 if outcome.ok:
                     payload_for_model: dict[str, Any] = self._compact(name, outcome.data)
                     if name in CART_MUTATIONS:

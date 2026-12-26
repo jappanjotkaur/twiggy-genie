@@ -149,6 +149,8 @@ def place_order(s: Session, user: User, confirmation_id: str, high_value_approve
     cart.restaurant_id = None
     cart.version += 1
     s.flush()
+    from app.services.groups import close_group
+    close_group(s, user)
     out = order_out(s, order)
     bus.publish(user.id, {"type": "order", "order": out.model_dump()})
     return out

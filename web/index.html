@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Twiggy Genie</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=3" />
 </head>
 <body>
   <!-- Auth -->
@@ -45,6 +45,7 @@
       <div id="profile-chip" class="chip"></div>
       <div class="actions">
         <button id="btn-new" title="New conversation">New chat</button>
+        <button id="btn-group" title="Share a link so friends can add dishes">Group order</button>
         <button id="btn-profile">Profile</button>
         <button id="btn-mcp">Connect MCP</button>
         <button id="btn-logout">Log out</button>
@@ -54,8 +55,13 @@
       <section class="chat">
         <div id="messages" class="messages"></div>
         <div class="suggestions" id="suggestions"></div>
+        <p id="voice-status" class="voice-status hidden"></p>
         <form id="chat-form" class="composer">
-          <button type="button" id="btn-mic" title="Speak (en-IN / Hinglish)">🎤</button>
+          <button type="button" id="btn-mic" title="Speak. Click again to stop.">🎤</button>
+          <select id="voice-lang" title="Speech language">
+            <option value="en-IN">EN</option>
+            <option value="hi-IN">हिं</option>
+          </select>
           <input id="chat-input" autocomplete="off" placeholder="e.g. something spicy under ₹300 in 30 min, no peanuts" />
           <button type="button" id="btn-voice" title="Read replies aloud">🔈</button>
           <button class="primary" type="submit">Send</button>
@@ -106,6 +112,41 @@
     </div>
   </dialog>
 
-  <script src="/static/app.js"></script>
+  <section id="group" class="group hidden">
+    <div class="auth-card">
+      <h1>Group order</h1>
+      <p id="group-intro" class="muted">Loading…</p>
+      <form id="group-join" class="form">
+        <input name="name" placeholder="Your name" required maxlength="80" />
+        <button class="primary" type="submit">Join and add dishes</button>
+      </form>
+      <div id="group-shop" class="hidden">
+        <form id="group-search" class="row">
+          <input id="group-q" placeholder="Search a dish, e.g. paneer" />
+          <button class="primary" type="submit">Search</button>
+        </form>
+        <div id="group-results"></div>
+        <h3>Shared cart</h3>
+        <div id="group-cart"></div>
+        <p class="muted">Only the host can place the order, after they confirm.</p>
+      </div>
+      <p id="group-error" class="error"></p>
+    </div>
+  </section>
+
+  <dialog id="group-dialog">
+    <div class="form">
+      <h3>Group order</h3>
+      <p class="muted">Friends open this link, enter their name, and add dishes to your cart. You still confirm and place the order. Dishes must fit your diet and allergens.</p>
+      <label>Share link<input id="group-link" readonly /></label>
+      <div class="row end">
+        <button id="group-copy">Copy link</button>
+        <button id="group-close-link">Stop sharing</button>
+        <button id="group-dialog-close">Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="/static/app.js?v=4"></script>
 </body>
 </html>
